@@ -20,7 +20,7 @@
     })
 """
 
-import sqlite3, json, re
+import os, sqlite3, json, re
 from pathlib import Path
 from typing import Any
 
@@ -77,10 +77,27 @@ class MaqayisAPI:
         self._db_path = str(db_path)
         self._con: sqlite3.Connection | None = None
 
+    # ORDER_14 M4: never create an empty SQLite by accident. The DB must EXIST, be NON-EMPTY, and carry the
+    #   expected schema; otherwise fail clearly. sqlite3.connect() alone would silently create an empty file.
+    REQUIRED_TABLES = ('entries', 'semantic_axes')
+
     def _db(self) -> sqlite3.Connection:
         if self._con is None:
-            self._con = sqlite3.connect(self._db_path, check_same_thread=False)
-            self._con.row_factory = sqlite3.Row
+            p = self._db_path
+            if not os.path.exists(p):
+                raise FileNotFoundError(
+                    f'maqayis DB not found: {p} — refusing to create an empty SQLite (ORDER_14 M4)')
+            if os.path.getsize(p) == 0:
+                raise ValueError(f'maqayis DB is empty (0 bytes): {p}')
+            # uri mode=rw opens read-write but FAILS if the file is missing (no accidental creation)
+            con = sqlite3.connect(f'file:{p}?mode=rw', uri=True, check_same_thread=False)
+            con.row_factory = sqlite3.Row
+            have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            missing = [t for t in self.REQUIRED_TABLES if t not in have]
+            if missing:
+                con.close()
+                raise ValueError(f'maqayis DB schema mismatch: missing tables {missing} in {p}')
+            self._con = con
         return self._con
 
     def close(self):
@@ -762,7 +779,13 @@ def root_summary(db_path: str | Path, root: str) -> dict:
 # ── اختبار سريع ───────────────────────────────────────────────────────────────
 
 if __name__ == '__main__':
-    DB = Path('/root/maqayis_v2/maqayis.db')
+    # ORDER_14 M4: explicit, documented path — set MAQAYIS_DB to the canonical maqayis.db.
+    #   No hardcoded container path; _db() fails clearly if it is missing/empty/wrong-schema.
+    db_env = os.environ.get('MAQAYIS_DB')
+    if not db_env:
+        raise SystemExit('set MAQAYIS_DB to the maqayis.db path '
+                         '(e.g. ~/arabic-net/Arabic-Mother-language-net/word_tree/maqayis.db)')
+    DB = Path(os.path.expanduser(db_env))
     api = MaqayisAPI(DB)
 
     print('=' * 60)

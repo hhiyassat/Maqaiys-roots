@@ -89,8 +89,9 @@ class MaqayisAPI:
                     f'maqayis DB not found: {p} — refusing to create an empty SQLite (ORDER_14 M4)')
             if os.path.getsize(p) == 0:
                 raise ValueError(f'maqayis DB is empty (0 bytes): {p}')
-            # uri mode=rw opens read-write but FAILS if the file is missing (no accidental creation)
-            con = sqlite3.connect(f'file:{p}?mode=rw', uri=True, check_same_thread=False)
+            # mode=ro: the API only reads, so it must never be able to write (phase 0, 2026-11-30).
+            #   Like mode=rw, mode=ro also FAILS if the file is missing (no accidental creation).
+            con = sqlite3.connect(f'file:{p}?mode=ro', uri=True, check_same_thread=False)
             con.row_factory = sqlite3.Row
             have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             missing = [t for t in self.REQUIRED_TABLES if t not in have]
